@@ -17,6 +17,7 @@ export const CALENDAR_DIR = 'calendar';
 export const RECIPIENTS_PATH = 'calendar/age-recipients.txt';
 export const PICTURES_DIR = 'pictures';
 export const FRAMES_DIR = 'frames';
+export const DAYS_DIR = 'frames/days'; // small pictures shown on their day in the week view
 const AUTO_COLORS = [5, 6, 3, 2, 0]; // blue, green, red, yellow, black, like the display
 const PHOTO_EXT = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'heic', 'heif']);
 
@@ -50,6 +51,7 @@ export class Store {
     this.photos = [];
     this.frames = new Map(); // frame name -> bytes
     this.frameFiles = new Map(); // frame name -> repo file
+    this.dayPictures = new Map(); // 'YYYYMMDD' -> {sha, bytes}
     this.hasFrameIndex = false;
     this.busy = 0;
     this.lastError = null;
@@ -123,16 +125,18 @@ export class Store {
     return this.run(async () => {
       const gh = this.client;
       const id = this.identity();
-      const [files, pictures, frameList] = await Promise.all([
+      const [files, pictures, frameList, dayList] = await Promise.all([
         gh.list(CALENDAR_DIR),
         this.listRecursive(gh, PICTURES_DIR, 3),
         gh.list(FRAMES_DIR),
+        gh.list(DAYS_DIR),
       ]);
       const cals = await this.readCalendars(gh, id, files);
       this.recipients = files.some((f) => f.name === 'age-recipients.txt')
         ? E.parseRecipients(E.textOf(await gh.read(RECIPIENTS_PATH)))
         : [];
       this.calendars = cals;
+      this.dayPictures = await this.readDayPictures(gh, dayList);
 
       this.frameFiles = new Map(frameList.map((f) => [f.name, f]));
       const byPhoto = new Map();
@@ -176,6 +180,23 @@ export class Store {
     );
   }
 
+  /** Pictures of the days the previews can show (this week and the next two). */
+  async readDayPictures(gh, files) {
+    const today = tz.startOfDay(Date.now(), this.zone);
+    const stamp = (ms) => {
+      const p = tz.parts(ms, this.zone);
+      return String(p.y * 10000 + p.m * 100 + p.d);
+    };
+    const first = stamp(today);
+    const last = stamp(tz.addDays(today, 21, this.zone));
+    const wanted = files.filter((f) => /^\d{8}\.bin$/.test(f.name) && f.name.slice(0, 8) >= first && f.name.slice(0, 8) <= last);
+    return new Map(await Promise.all(wanted.map(async (f) => {
+      const date = f.name.slice(0, 8);
+      const old = this.dayPictures.get(date);
+      return [date, old?.sha === f.sha ? old : { sha: f.sha, bytes: await gh.read(f.path) }];
+    })));
+  }
+
   async listRecursive(gh, dir, depth) {
     const out = [];
     for (const f of await gh.list(dir)) {
@@ -200,7 +221,8 @@ export class Store {
   }
 
   weekPreview(nowMs = Date.now()) {
-    return E.renderWeek(this.calendarTexts(), this.displayTZ, Math.floor(nowMs / 1000));
+    const pictures = new Map([...this.dayPictures].map(([date, p]) => [date, p.bytes]));
+    return E.renderWeek(this.calendarTexts(), this.displayTZ, Math.floor(nowMs / 1000), false, pictures);
   }
 
   /** The display frame for a photo (cached by blob SHA), or null if the Action hasn't made it yet. */

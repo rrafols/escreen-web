@@ -498,7 +498,7 @@ function photoView() {
 let preview = { key: '', frame: null };
 
 function displayTab() {
-  const key = `${ui.weekOffset}|${store.calendars.map((c) => c.sha).join()}|${store.zone}`;
+  const key = `${ui.weekOffset}|${store.calendars.map((c) => c.sha).join()}|${[...store.dayPictures.values()].map((p) => p.sha).join()}|${store.zone}`;
   if (preview.key !== key) {
     const now = tz.addDays(Date.now(), 7 * ui.weekOffset, store.zone);
     preview = { key, frame: store.calendars.length ? store.weekPreview(now) : null };

@@ -95,19 +95,41 @@ export function occurrences(cals, tz, start, end) {
 
 export const FRAME_BYTES = 192000;
 
+/** pictures: Map 'YYYYMMDD' -> bytes -> calls fn(ptr, count) with es_day_picture structs alive. */
+function withPictures(pictures, fn) {
+  const m = engine();
+  const ptrs = [];
+  const arr = m._malloc(12 * Math.max(1, pictures.size));
+  try {
+    let i = 0;
+    for (const [date, bytes] of pictures) {
+      const p = allocBytes(bytes);
+      ptrs.push(p);
+      m.setValue(arr + 12 * i, Number(date), 'i32');
+      m.setValue(arr + 12 * i + 4, p, 'i32');
+      m.setValue(arr + 12 * i + 8, bytes.length, 'i32');
+      i++;
+    }
+    return fn(arr, pictures.size);
+  } finally {
+    ptrs.forEach((p) => m._free(p));
+    m._free(arr);
+  }
+}
+
 /** The week screen as the display draws it at `now` (UTC seconds): 192000 bytes. */
-export function renderWeek(cals, tz, now, lowBattery = false) {
-  return withCalendars(cals, (arr, n) =>
+export function renderWeek(cals, tz, now, lowBattery = false, pictures = new Map()) {
+  return withCalendars(cals, (arr, n) => withPictures(pictures, (pics, picCount) =>
     withString(tz, (tzp) => {
       const out = M._malloc(FRAME_BYTES);
       try {
-        M._esw_render_week(arr, n, tzp, now, lowBattery ? 1 : 0, out);
+        M._esw_render_week(arr, n, tzp, now, lowBattery ? 1 : 0, pics, picCount, out);
         return M.HEAPU8.slice(out, out + FRAME_BYTES);
       } finally {
         M._free(out);
       }
     }),
-  );
+  ));
 }
 
 function bytesCall(fnName, keyText, data) {
